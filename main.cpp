@@ -73,6 +73,9 @@ int handler(std::string action)
             timeT = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
             std::cout << std::put_time(std::localtime(&timeT),"%D %H:%OM \n") << std::endl;
             std::cout << text << std::endl;
+            char k = 0;
+            std::cout << '\0';
+            while (std::cin.get() <= 10){}
         }else
         {
             std::cout << "Doesn't exist \n";
@@ -89,7 +92,7 @@ int handler(std::string action)
         std::system("clear");
         //std::getline(std::cin,fileContent);
         std::string command;
-        char lastC;
+        char lastC = '\0';
         char c;
         loop = true;
         while (std::cin.get(c) && loop)
@@ -104,7 +107,8 @@ int handler(std::string action)
                 if (shortcuts[command])
                 {
                     shortcuts[command]();
-                    fileContent.pop_back();
+                    if (command != "clear" && !fileContent.empty())
+                        fileContent.pop_back();
                 }
             }
             else
@@ -169,7 +173,6 @@ void mainLoop()
     }
     //return 0;
 }
-
 int main()
 {
     mainLoop();
