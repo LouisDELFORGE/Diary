@@ -3,25 +3,48 @@
 #include <vector>
 #include <filesystem>
 #include <chrono>
+#include <iomanip>
 #include <map>
 #include <functional>
+#include <sstream>
+#include <termios.h>
+#include <unistd.h>
 
 void mainLoop();
 
-int exitSave(bool &loop)
+
+void setRawMode(bool enable)
 {
-    loop = false;
-    return 0;
+    static struct termios oldt, newt;
+    if (enable)
+    {
+        tcgetattr(STDIN_FILENO, &oldt);
+        newt = oldt;
+        newt.c_lflag &= ~(ICANON | ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+    }
+    else
+    {
+        tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+    }
 }
 
-int clear(std::string &content)
+void redrawEditor(const std::vector<std::string> &lines, const std::string &header)
 {
-    content.clear();
     std::system("clear");
-    return 0;
+    std::cout << "WRITE MODE" << std::endl;
+    std::cout << header << std::endl;
+    std::cout << "Type text. Backspace on an empty line goes to the previous line." << std::endl;
+    std::cout << "Type '::exit' on a new line to save and finish." << std::endl;
+    std::cout << "--------------------------------------------\n" << std::endl;
+    
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        std::cout << lines[i] << std::endl;
+    }
 }
 
-int fileVector(std::vector<std::filesystem::__cxx11::directory_entry> &files)
+int fileVector(std::vector<std::filesystem::directory_entry> &files)
 {
     int i = 0;
     for (const auto file: std::filesystem::directory_iterator{"./texts"})
@@ -36,20 +59,8 @@ int fileVector(std::vector<std::filesystem::__cxx11::directory_entry> &files)
 
 int handler(std::string action)
 {
-    bool loop = false;
-    std::string fileContent;
-    std::unordered_map<std::string,std::function<void()>> shortcuts;
-
-    shortcuts = {
-        {"exit",[&loop](){
-            exitSave(loop);
-        }},
-        {"clear",[&fileContent](){
-            clear(fileContent);
-        }},
-    };
-
-    std::vector<std::filesystem::__cxx11::directory_entry> files;
+    std::vector<std::filesystem::directory_entry> files;
+    
     if (action == "READ")
     {
         std::cout << "Which file do you want to open? :\n" << std::endl;
@@ -57,8 +68,7 @@ int handler(std::string action)
         fileVector(files);
 
         char Selection;
-        int fileVectorSize;
-        fileVectorSize = files.size();
+        int fileVectorSize = files.size();
 
         std::cin >> Selection;
         Selection -= 48;
@@ -68,15 +78,14 @@ int handler(std::string action)
             std::filesystem::path filePath = files[Selection];
             std::ifstream file(filePath);
             std::string text;
-            std::getline(file,text,'\0');
-            std::time_t timeT;
-            timeT = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-            std::cout << std::put_time(std::localtime(&timeT),"%D %H:%OM \n") << std::endl;
+            std::getline(file, text, '\0');
             std::cout << text << std::endl;
-            char k = 0;
-            std::cout << '\0';
-            while (std::cin.get() <= 10){}
-        }else
+            
+            std::cout << "\n";
+            std::cin.ignore();
+            std::cin.get();
+        }
+        else
         {
             std::cout << "Doesn't exist \n";
         }
@@ -87,42 +96,91 @@ int handler(std::string action)
 
         std::cout << "Enter the name of the file: ";
         std::cin >> fileName;
-        std::ofstream file("./texts/"+ fileName + ".txt");
         std::cin.ignore();
-        std::system("clear");
-        //std::getline(std::cin,fileContent);
-        std::string command;
-        char lastC = '\0';
-        char c;
-        loop = true;
-        while (std::cin.get(c) && loop)
+
+        std::vector<std::string> lines;
+        lines.push_back("");
+
+        auto timeNow = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+        std::stringstream ssHeader;
+        ssHeader << "Created on: " << std::put_time(std::localtime(&timeNow), "%Y-%m-%d %H:%M:%S") << "\n-------------------\n";
+
+        setRawMode(true);
+
+        while (true)
         {
-            command.clear();
-            if (c == ':' && lastC == ':')
+            redrawEditor(lines, ssHeader.str());
+
+            int c = getchar();
+            if (c == EOF) break;
+
+            if (c == 10 || c == 13)
             {
-                while (std::cin.get(c) && c != '\n' && loop)
+
+                if (lines.back() == "::exit")
                 {
-                    command.push_back(c);
+                    lines.pop_back();
+                    break;
                 }
-                if (shortcuts[command])
+                lines.push_back("");
+            }
+            else if (c == 127 || c == 8) 
+            {
+                if (!lines.back().empty())
                 {
-                    shortcuts[command]();
-                    if (command != "clear" && !fileContent.empty())
-                        fileContent.pop_back();
+                    lines.back().pop_back();
+                }
+                else if (lines.size() > 1)
+                {
+                    lines.pop_back();
                 }
             }
-            else
+            else if (c >= 32 && c < 127)
             {
-                std::string str;
-                fileContent.append(str + c);   
-                lastC = c;
+                lines.back().push_back(static_cast<char>(c));
             }
         }
-        file.write(fileContent.data(),fileContent.size());
-    }else if (action == "EXIT")
+
+        setRawMode(false);
+
+        std::ofstream file("./texts/" + fileName + ".txt");
+        file << ssHeader.str();
+        for (const auto &l : lines)
+        {
+            file << l << "\n";
+        }
+        std::system("clear");
+        std::cout << "File saved successfully!\n";
+    }
+    else if (action == "DELETE")
+    {
+        std::cout << "Which file do you want to delete? :\n" << std::endl;
+
+        fileVector(files);
+
+        char Selection;
+        int fileVectorSize = files.size();
+
+        std::cin >> Selection;
+        Selection -= 48;
+        std::system("clear");
+        
+        if (Selection >= 0 && Selection <= fileVectorSize - 1)
+        {
+            std::filesystem::path filePath = files[Selection];
+            std::filesystem::remove(filePath);
+            std::cout << "File successfully deleted!\n";
+        }
+        else
+        {
+            std::cout << "Doesn't exist \n";
+        }    
+    }
+    else if (action == "EXIT")
     {
         return 0;
-    }else if (action == "CLEAR ALL")
+    }
+    else if (action == "CLEAR ALL")
     {
         std::vector<std::string> removedFiles;
         for (auto file : std::filesystem::directory_iterator("./texts"))
@@ -130,16 +188,15 @@ int handler(std::string action)
             removedFiles.push_back(file.path().filename());
             std::filesystem::remove(file);
         }
-        if (removedFiles.size() == 0) return 0;
+        if (removedFiles.empty()) return 0;
 
-        std::cout << "Succesfully removed: " << std::endl;
-        for (int i = 0; i < removedFiles.size();i++)
+        std::cout << "Successfully removed: " << std::endl;
+        for (size_t i = 0; i < removedFiles.size(); i++)
         {
-            std::cout << removedFiles[0] << ", ";
+            std::cout << removedFiles[i] << (i + 1 < removedFiles.size() ? ", " : "\n");
         }
-        std::cout << '\n';
     }
-    //std::cout << "STOP";
+    
     mainLoop();
     return 0;
 }
@@ -147,15 +204,12 @@ int handler(std::string action)
 void mainLoop()
 {
     std::system("clear");
-    std::vector<std::string> Selectable;
+    std::vector<std::string> Selectable = {"READ", "WRITE", "DELETE", "CLEAR ALL", "EXIT"};
     char Selection;
-    int SelectionSize;
-
-    Selectable = {"READ","WRITE","CLEAR ALL","EXIT"};
-    SelectionSize = Selectable.size();
+    int SelectionSize = Selectable.size();
 
     std::cout << "SELECTION: \n" << std::endl;
-    for (int i = 0;i < SelectionSize; i++)
+    for (int i = 0; i < SelectionSize; i++)
     {
         std::cout << "[" << i << "] " << Selectable[i] << std::endl;
     }
@@ -164,17 +218,20 @@ void mainLoop()
     std::cin >> Selection;
     Selection -= 48;
     std::system("clear");
+    
     if (Selection >= 0 && Selection < SelectionSize)
     {
         handler(Selectable[Selection]);
     }
-    else{
-        std::cout << "not exist";
+    else
+    {
+        std::cout << "Option does not exist\n";
     }
-    //return 0;
 }
+
 int main()
 {
+    std::filesystem::create_directory("./texts");
     mainLoop();
     return 0;
 }
